@@ -1,0 +1,23 @@
+{
+ "workspaceFolder": "/workspaces/krikbuzz-live-cricket",
+  "name": "Krikbuzz Live Dev",
+  "dockerComposeFile": "../docker-compose.yml",
+  "service": "app",
+  "forwardPorts": [8080, 5432, 6379],
+  "portsAttributes": {
+    "8080": {
+      "label": "Krikbuzz App (Nginx Gateway)",
+      "onAutoForward": "notify"
+    }
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "dbaeumer.vscode-eslint",
+        "esbenp.prettier-vscode",
+        "bradlc.vscode-tailwindcss",
+        "Prisma.prisma"
+      ]
+    }
+  }
+}
