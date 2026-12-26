@@ -1,10 +1,13 @@
-import Fastify from "fastify";
+﻿import Fastify from "fastify";
 import cors from "@fastify/cors";
 import { initDb } from "./db/init.js";
 import { authRoutes } from "./routes/auth.js";
 import { matchRoutes } from "./routes/matches.js";
+import { predictionRoutes } from "./routes/predictions.js";
+import { chatRoutes } from "./routes/chat.js";
 import { attachWebSocketHub } from "./ws/hub.js";
 import { startDemoSimulator } from "./services/simulator.js";
+import { registerPredictionScoringHook } from "./services/predictions.js";
 
 const app = Fastify({ logger: true });
 
@@ -16,6 +19,10 @@ app.get("/api/health", async () => {
 
 await app.register(authRoutes);
 await app.register(matchRoutes);
+await app.register(predictionRoutes);
+await app.register(chatRoutes);
+
+registerPredictionScoringHook();
 
 const PORT = Number(process.env.PORT || 4000);
 
