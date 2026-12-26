@@ -1,6 +1,7 @@
 ﻿import { pool } from "../db/pool.js";
 import { publishMatchEvent } from "./redis.js";
-import { BallRecord, onBallSimulated } from "./simulator.js";
+import { BallRecord } from "./scorecard.js";
+import { onBallSimulated } from "./simulator.js";
 
 export type RunsBucket = "0-5" | "6-10" | "11+";
 

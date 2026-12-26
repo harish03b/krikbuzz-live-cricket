@@ -22,12 +22,12 @@ function sendJson(ws: WebSocket, payload: unknown) {
 export function attachWebSocketHub(httpServer: Server) {
   const wss = new WebSocketServer({ noServer: true });
 
-  redisSub.psubscribe("match:*", (err) => {
+  redisSub.psubscribe("match:*", (err: unknown) => {
     if (err) console.error("❌ Redis psubscribe failed:", err);
     else console.log("📡 WebSocket hub subscribed to Redis match:*");
   });
 
-  redisSub.on("pmessage", (_pattern, channel, message) => {
+  redisSub.on("pmessage", (_pattern: string, channel: string, message: string) => {
     const matchId = channel.replace(/^match:/, "");
     const clients = matchSubscribers.get(matchId);
     if (!clients || clients.size === 0) return;
