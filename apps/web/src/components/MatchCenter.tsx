@@ -1,6 +1,7 @@
 ﻿"use client";
 
 import { useEffect, useRef, useState, FormEvent } from "react";
+import Link from "next/link";
 import {
   apiFetch,
   BallRecord,
@@ -12,7 +13,14 @@ import {
   WS_URL,
 } from "@/lib/api";
 
-const MATCH_ID = "demo";
+interface LiveMatchItem {
+  id: string;
+  team_a: string;
+  team_b: string;
+  status: string;
+  current_innings: number;
+  current_over: number;
+}
 
 function ballBadge(b: BallRecord) {
   if (b.is_wicket) return { label: "W", cls: "bg-rose-600 text-white" };
@@ -25,6 +33,9 @@ function ballBadge(b: BallRecord) {
 }
 
 export default function MatchCenter() {
+  const [matches, setMatches] = useState<LiveMatchItem[]>([]);
+  const [matchId, setMatchId] = useState<string>("demo");
+
   const [matchMeta, setMatchMeta] = useState({ team_a: "India", team_b: "Australia" });
   const [scorecard, setScorecard] = useState<MatchScorecard | null>(null);
   const [balls, setBalls] = useState<BallRecord[]>([]);
@@ -60,15 +71,42 @@ export default function MatchCenter() {
     }
   }, []);
 
+  // Poll available live matches so newly created admin matches appear automatically
+  useEffect(() => {
+    let active = true;
+    async function loadLiveMatches() {
+      const res = await apiFetch("/api/matches/live");
+      if (active && res.ok && Array.isArray(res.data?.matches)) {
+        setMatches(res.data.matches);
+      }
+    }
+    loadLiveMatches();
+    const timer = setInterval(loadLiveMatches, 10000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, []);
+
+  // Re-hydrate and reconnect WebSocket whenever matchId changes
   useEffect(() => {
     let ws: WebSocket | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let disposed = false;
 
+    lastSeqRef.current = 0;
+    setBalls([]);
+    setChat([]);
+    setLeaderboard([]);
+    setSummaries([]);
+    setAskHistory([]);
+    setPredStatus(null);
+    setChatError("");
+
     function connectWs() {
       if (disposed) return;
       setWsStatus((prev) => (prev === "live" ? "reconnecting" : "connecting"));
-      ws = new WebSocket(`${WS_URL}?matchId=${MATCH_ID}&since=${lastSeqRef.current}`);
+      ws = new WebSocket(`${WS_URL}?matchId=${encodeURIComponent(matchId)}&since=${lastSeqRef.current}`);
 
       ws.onopen = () => {
         if (!disposed) setWsStatus("live");
@@ -119,11 +157,11 @@ export default function MatchCenter() {
 
     async function hydrate() {
       const [scRes, ballsRes, chatRes, lbRes, sumRes] = await Promise.all([
-        apiFetch(`/api/matches/${MATCH_ID}/scorecard`),
-        apiFetch(`/api/matches/${MATCH_ID}/balls?since=0`),
-        apiFetch(`/api/matches/${MATCH_ID}/chat`),
-        apiFetch(`/api/matches/${MATCH_ID}/leaderboard`),
-        apiFetch(`/api/matches/${MATCH_ID}/summaries`),
+        apiFetch(`/api/matches/${matchId}/scorecard`),
+        apiFetch(`/api/matches/${matchId}/balls?since=0`),
+        apiFetch(`/api/matches/${matchId}/chat`),
+        apiFetch(`/api/matches/${matchId}/leaderboard`),
+        apiFetch(`/api/matches/${matchId}/summaries`),
       ]);
 
       if (disposed) return;
@@ -153,7 +191,7 @@ export default function MatchCenter() {
       if (reconnectTimer) clearTimeout(reconnectTimer);
       ws?.close();
     };
-  }, []);
+  }, [matchId]);
 
   async function handleAuthSubmit(e: FormEvent) {
     e.preventDefault();
@@ -192,12 +230,12 @@ export default function MatchCenter() {
     }
     setPredStatus(null);
     const curInn = scorecard?.current_innings ?? 1;
-    const curOver = scorecard?.current_over ?? 1;
+    const curOver = scorecard?.current_over ?? 0;
     const nextOver = curOver < 5 ? curOver + 1 : 1;
     const nextInn = curOver < 5 ? curInn : curInn === 1 ? 2 : 1;
 
     const res = await apiFetch(
-      `/api/matches/${MATCH_ID}/predictions`,
+      `/api/matches/${matchId}/predictions`,
       {
         method: "POST",
         body: JSON.stringify({ innings: nextInn, over: nextOver, bucket }),
@@ -221,7 +259,7 @@ export default function MatchCenter() {
     }
     setChatError("");
     const res = await apiFetch(
-      `/api/matches/${MATCH_ID}/chat`,
+      `/api/matches/${matchId}/chat`,
       { method: "POST", body: JSON.stringify({ text: chatInput.trim() }) },
       token
     );
@@ -238,7 +276,7 @@ export default function MatchCenter() {
     if (!q || askLoading) return;
     setAskLoading(true);
     setAskInput("");
-    const res = await apiFetch(`/api/matches/${MATCH_ID}/ask`, {
+    const res = await apiFetch(`/api/matches/${matchId}/ask`, {
       method: "POST",
       body: JSON.stringify({ question: q }),
     });
@@ -251,9 +289,10 @@ export default function MatchCenter() {
   const cur = scorecard?.current;
   const battingTeam = (scorecard?.current_innings ?? 1) === 1 ? matchMeta.team_a : matchMeta.team_b;
   const bowlingTeam = (scorecard?.current_innings ?? 1) === 1 ? matchMeta.team_b : matchMeta.team_a;
-  const nextPredOver = (scorecard?.current_over ?? 1) < 5 ? (scorecard?.current_over ?? 1) + 1 : 1;
+  const curOverNum = scorecard?.current_over ?? 0;
+  const nextPredOver = curOverNum < 5 ? curOverNum + 1 : 1;
   const nextPredInn =
-    (scorecard?.current_over ?? 1) < 5
+    curOverNum < 5
       ? scorecard?.current_innings ?? 1
       : (scorecard?.current_innings ?? 1) === 1
       ? 2
@@ -284,6 +323,14 @@ export default function MatchCenter() {
           </div>
 
           <div className="flex items-center gap-2">
+            {user?.role === "admin" && (
+              <Link
+                href="/admin"
+                className="text-xs px-3 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25"
+              >
+                Admin Scorer
+              </Link>
+            )}
             {user ? (
               <>
                 <span className="text-sm text-slate-300 hidden sm:inline">
@@ -314,6 +361,34 @@ export default function MatchCenter() {
             )}
           </div>
         </div>
+
+        {/* Live Match Switcher Bar */}
+        {matches.length > 0 && (
+          <div className="border-t border-slate-800/70 bg-[#0b101d]">
+            <div className="max-w-7xl mx-auto px-4 py-2 flex items-center gap-2 overflow-x-auto">
+              <span className="text-[11px] uppercase tracking-wider text-slate-500 shrink-0 mr-1">
+                Matches:
+              </span>
+              {matches.map((m) => {
+                const active = m.id === matchId;
+                return (
+                  <button
+                    key={m.id}
+                    onClick={() => setMatchId(m.id)}
+                    className={`text-xs px-3 py-1.5 rounded-full shrink-0 transition cursor-pointer border ${
+                      active
+                        ? "bg-emerald-500 text-slate-950 font-bold border-emerald-400"
+                        : "bg-slate-900 text-slate-300 border-slate-700 hover:border-slate-500"
+                    }`}
+                  >
+                    {m.team_a} vs {m.team_b}
+                    {m.id === "demo" ? " (Auto)" : ""}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </header>
 
       <main className="max-w-7xl mx-auto px-4 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -321,7 +396,7 @@ export default function MatchCenter() {
           <section className="rounded-2xl bg-gradient-to-br from-[#11192c] to-[#0d1321] border border-slate-800 p-5 shadow-xl">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <div className="text-xs uppercase tracking-wider text-slate-400">
-                T5 Live Demo | Cycle #{scorecard?.cycle_id ?? 1} | Innings {scorecard?.current_innings ?? 1}
+                Match: {matchId} | Cycle #{scorecard?.cycle_id ?? 1} | Innings {scorecard?.current_innings ?? 1}
               </div>
               <div className="text-xs text-slate-400">
                 {matchMeta.team_a} vs {matchMeta.team_b}
@@ -347,17 +422,21 @@ export default function MatchCenter() {
 
             <div className="mt-4 pt-4 border-t border-slate-800/80 flex items-center gap-2 overflow-x-auto">
               <span className="text-xs text-slate-500 shrink-0">RECENT:</span>
-              {balls.slice(0, 12).map((b) => {
-                const badge = ballBadge(b);
-                return (
-                  <span
-                    key={b.seq}
-                    className={`h-7 min-w-7 px-1.5 rounded-full text-xs flex items-center justify-center shrink-0 ${badge.cls}`}
-                  >
-                    {badge.label}
-                  </span>
-                );
-              })}
+              {balls.length === 0 ? (
+                <span className="text-xs text-slate-500">Waiting for first delivery...</span>
+              ) : (
+                balls.slice(0, 12).map((b) => {
+                  const badge = ballBadge(b);
+                  return (
+                    <span
+                      key={b.seq}
+                      className={`h-7 min-w-7 px-1.5 rounded-full text-xs flex items-center justify-center shrink-0 ${badge.cls}`}
+                    >
+                      {badge.label}
+                    </span>
+                  );
+                })
+              )}
             </div>
           </section>
 
@@ -408,6 +487,9 @@ export default function MatchCenter() {
               <span className="text-xs text-slate-500">Seq #{lastSeqRef.current}</span>
             </div>
             <div className="space-y-2.5 max-h-[500px] overflow-y-auto pr-1">
+              {balls.length === 0 && (
+                <p className="text-xs text-slate-500">No balls bowled yet in this match.</p>
+              )}
               {balls.map((b) => {
                 const badge = ballBadge(b);
                 return (

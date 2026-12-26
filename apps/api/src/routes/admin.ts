@@ -41,6 +41,15 @@ const scoreBallSchema = z.object({
 export async function adminRoutes(app: FastifyInstance) {
   const adminGuard = { preHandler: [requireAuth, requireAdmin] };
 
+  app.get("/api/matches/live", async () => {
+    const { rows } = await pool.query(
+      `SELECT id, team_a, team_b, status, current_innings, current_over, current_seq, cycle_id
+       FROM matches
+       ORDER BY (id = 'demo') DESC, id ASC`
+    );
+    return { matches: rows };
+  });
+
   app.get("/api/admin/matches", adminGuard, async () => {
     const { rows } = await pool.query(
       `SELECT id, team_a, team_b, status, current_innings, current_over, current_seq, cycle_id
