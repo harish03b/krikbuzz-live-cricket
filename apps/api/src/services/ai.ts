@@ -3,7 +3,15 @@ import { publishMatchEvent } from "./redis.js";
 import { BallRecord, computeScorecard } from "./scorecard.js";
 import { onBallSimulated } from "./simulator.js";
 
-const GEMINI_MODEL = "gemini-3.5-flash-lite";
+const GEMINI_MODELS = (
+  process.env.GEMINI_MODELS ||
+  "gemini-3.1-flash-lite,gemini-3.1-flash-lite-preview,gemini-3-flash-preview,gemini-3.5-flash-lite"
+)
+  .split(",")
+  .map((m) => m.trim())
+  .filter(Boolean);
+
+const modelCooldownUntil = new Map<string, number>();
 
 async function ensureAiTables() {
   await pool.query(`
@@ -25,27 +33,45 @@ async function callGemini(prompt: string, timeoutMs = 6000): Promise<string | nu
     return null;
   }
 
-  try {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: AbortSignal.timeout(timeoutMs),
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: { temperature: 0.2, maxOutputTokens: 220 },
-        }),
-      }
-    );
+  const now = Date.now();
+  for (const model of GEMINI_MODELS) {
+    const cooldown = modelCooldownUntil.get(model) || 0;
+    if (cooldown > now) continue;
 
-    if (!res.ok) return null;
-    const data: any = await res.json();
-    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-    return text || null;
-  } catch {
-    return null;
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: AbortSignal.timeout(timeoutMs),
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: { temperature: 0.2, maxOutputTokens: 220 },
+          }),
+        }
+      );
+
+      if (res.status === 429) {
+        console.warn(`[Gemini] ${model} rate-limited (429). Cooling down 60s and trying next model.`);
+        modelCooldownUntil.set(model, Date.now() + 60_000);
+        continue;
+      }
+
+      if (!res.ok) {
+        console.warn(`[Gemini] ${model} failed with HTTP ${res.status}. Trying next model.`);
+        continue;
+      }
+
+      const data: any = await res.json();
+      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+      if (text) return text;
+    } catch (err) {
+      console.warn(`[Gemini] ${model} error:`, (err as Error)?.message || err);
+    }
   }
+
+  return null;
 }
 
 function fallbackBallCommentary(ball: BallRecord): string {
@@ -76,7 +102,8 @@ export async function generateBallCommentary(ball: BallRecord): Promise<string> 
 Over: ${ball.over_num - 1}.${ball.ball_in_over}, Bowler: ${ball.bowler}, Batsman: ${ball.batsman}, Runs off bat: ${ball.runs_off_bat}, Extras: ${ball.extras_runs} (${ball.extra_type}), Wicket: ${ball.is_wicket ? ball.wicket_type : "no"}.
 Do not invent fielding positions, speeds, or player stats not listed.`;
 
-  const aiText = await callGemini(prompt, 4000);
+  const isKeyBall = ball.is_wicket || ball.runs_off_bat >= 4 || ball.ball_in_over === 6;
+  const aiText = isKeyBall ? await callGemini(prompt, 4000) : null;
   const commentary = aiText || fallbackBallCommentary(ball);
 
   await pool.query(
