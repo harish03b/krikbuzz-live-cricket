@@ -9,7 +9,6 @@ async function req(path, opts = {}) {
   return { status: res.status, body };
 }
 
-// 1. Sign up a fresh fan
 const email = `fan_${Date.now()}@test.com`;
 const auth = await req("/api/auth/signup", {
   method: "POST",
@@ -18,12 +17,10 @@ const auth = await req("/api/auth/signup", {
 const headers = { Authorization: `Bearer ${auth.body.token}` };
 console.log("1. Signup:", auth.status === 201 ? "✅ 201" : `❌ ${auth.status}`);
 
-// 2. Check current match state to test both locked & future over
 const sc = await req("/api/matches/demo/scorecard");
 const curInn = sc.body.scorecard.current_innings;
 const curOver = sc.body.scorecard.current_over || 1;
 
-// Locked over (already started) -> expect 409
 const locked = await req("/api/matches/demo/predictions", {
   method: "POST",
   headers,
@@ -31,9 +28,9 @@ const locked = await req("/api/matches/demo/predictions", {
 });
 console.log("2. Locked over rejected:", locked.status === 409 ? "✅ 409" : `❌ ${locked.status}`, locked.body.error || "");
 
-// Future over -> expect 201
-const futureInn = curOver >= 5 ? 2 : curInn;
-const futureOver = curOver >= 5 ? 5 : curOver + 1;
+// Always pick a strictly future over regardless of where the 5-over demo cycle is
+const futureInn = 2;
+const futureOver = 10;
 const pred1 = await req("/api/matches/demo/predictions", {
   method: "POST",
   headers,
@@ -41,7 +38,6 @@ const pred1 = await req("/api/matches/demo/predictions", {
 });
 console.log("3. Valid prediction:", pred1.status === 201 ? "✅ 201" : `❌ ${pred1.status}`);
 
-// Duplicate prediction same over -> expect 409
 const predDup = await req("/api/matches/demo/predictions", {
   method: "POST",
   headers,
@@ -49,11 +45,9 @@ const predDup = await req("/api/matches/demo/predictions", {
 });
 console.log("4. Duplicate prediction rejected:", predDup.status === 409 ? "✅ 409" : `❌ ${predDup.status}`);
 
-// 3. Leaderboard -> expect 200
 const lb = await req("/api/matches/demo/leaderboard");
 console.log("5. Leaderboard:", lb.status === 200 ? `✅ 200 (${lb.body.leaderboard.length} rows)` : `❌ ${lb.status}`);
 
-// 4. Abusive chat -> expect 422
 const abuse = await req("/api/matches/demo/chat", {
   method: "POST",
   headers,
@@ -61,7 +55,6 @@ const abuse = await req("/api/matches/demo/chat", {
 });
 console.log("6. Abusive chat blocked:", abuse.status === 422 ? "✅ 422" : `❌ ${abuse.status}`);
 
-// 5. Chat rate limit (5 allowed, 6th returns 429)
 const statuses = [];
 for (let i = 1; i <= 6; i++) {
   const r = await req("/api/matches/demo/chat", {

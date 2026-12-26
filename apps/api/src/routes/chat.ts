@@ -12,11 +12,9 @@ const chatSchema = z.object({
 const RATE_LIMIT_MAX = 5;
 const RATE_LIMIT_WINDOW_MS = 10_000;
 
-async function checkChatRateLimit(userId: string, matchId: string): Promise<boolean> {
+async function isRateLimited(userId: string, matchId: string): Promise<boolean> {
   const key = `rl:chat:${matchId}:${userId}`;
-  const now = Date.now();
-  const windowStart = now - RATE_LIMIT_WINDOW_MS;
-  const member = `${now}-${Math.random().toString(36).slice(2, 8)}`;
+  const windowStart = Date.now() - RATE_LIMIT_WINDOW_MS;
 
   const pipeline = redis.pipeline();
   pipeline.zremrangebyscore(key, 0, windowStart);
@@ -24,17 +22,19 @@ async function checkChatRateLimit(userId: string, matchId: string): Promise<bool
   const results = await pipeline.exec();
   const currentCount = Number(results?.[1]?.[1] ?? 0);
 
-  if (currentCount >= RATE_LIMIT_MAX) {
-    return false;
-  }
+  return currentCount >= RATE_LIMIT_MAX;
+}
+
+async function recordChatMessage(userId: string, matchId: string): Promise<void> {
+  const key = `rl:chat:${matchId}:${userId}`;
+  const now = Date.now();
+  const member = `${now}-${Math.random().toString(36).slice(2, 8)}`;
 
   await redis
     .multi()
     .zadd(key, now, member)
     .pexpire(key, RATE_LIMIT_WINDOW_MS)
     .exec();
-
-  return true;
 }
 
 export async function chatRoutes(app: FastifyInstance) {
@@ -76,13 +76,12 @@ export async function chatRoutes(app: FastifyInstance) {
         return reply.code(404).send({ error: "Match not found" });
       }
 
-      // 1. Sliding-window rate limit (5 messages / 10 seconds)
-      const withinLimit = await checkChatRateLimit(user.id, matchId);
-      if (!withinLimit) {
+      // 1. Check sliding-window rate limit before calling LLM
+      if (await isRateLimited(user.id, matchId)) {
         return reply.code(429).send({ error: "Rate limit exceeded: max 5 messages per 10 seconds" });
       }
 
-      // 2. AI Moderation (blocks abuse with HTTP 422)
+      // 2. AI Moderation (blocks abuse with HTTP 422 without consuming a valid chat slot)
       const moderation = await moderateChatMessage(text);
       if (!moderation.allowed) {
         return reply.code(422).send({
@@ -91,7 +90,9 @@ export async function chatRoutes(app: FastifyInstance) {
         });
       }
 
-      // 3. Persist & broadcast in real time
+      // 3. Record rate-limit slot, persist & broadcast
+      await recordChatMessage(user.id, matchId);
+
       const { rows } = await pool.query(
         `INSERT INTO chat_messages (match_id, user_id, text)
          VALUES ($1, $2, $3)
