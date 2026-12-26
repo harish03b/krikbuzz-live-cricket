@@ -62,6 +62,8 @@ export default function MatchCenter() {
   const [speakReplies, setSpeakReplies] = useState(true);
   const [voiceError, setVoiceError] = useState("");
   const recognitionRef = useRef<any>(null);
+  const voiceTranscriptRef = useRef<string>("");
+  const askLoadingRef = useRef<boolean>(false);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -290,24 +292,29 @@ export default function MatchCenter() {
 
   async function submitQuestion(rawQuestion: string) {
     const q = rawQuestion.trim();
-    if (!q || askLoading) return;
+    if (!q || askLoadingRef.current) return;
+    askLoadingRef.current = true;
     setAskLoading(true);
     setAskInput("");
     setVoiceError("");
-    const res = await apiFetch(`/api/matches/${matchId}/ask`, {
-      method: "POST",
-      body: JSON.stringify({ question: q }),
-    });
-    setAskLoading(false);
-    if (res.ok) {
-      const answer = res.data.answer;
-      setAskHistory((prev) => [{ q, a: answer, grounded: res.data.grounded }, ...prev]);
-      if (speakReplies && typeof window !== "undefined" && "speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
-        const utter = new SpeechSynthesisUtterance(answer);
-        utter.lang = "en-IN";
-        window.speechSynthesis.speak(utter);
+    try {
+      const res = await apiFetch(`/api/matches/${matchId}/ask`, {
+        method: "POST",
+        body: JSON.stringify({ question: q }),
+      });
+      if (res.ok) {
+        const answer = res.data.answer;
+        setAskHistory((prev) => [{ q, a: answer, grounded: res.data.grounded }, ...prev]);
+        if (speakReplies && typeof window !== "undefined" && "speechSynthesis" in window) {
+          window.speechSynthesis.cancel();
+          const utter = new SpeechSynthesisUtterance(answer);
+          utter.lang = "en-IN";
+          window.speechSynthesis.speak(utter);
+        }
       }
+    } finally {
+      askLoadingRef.current = false;
+      setAskLoading(false);
     }
   }
 
@@ -329,25 +336,33 @@ export default function MatchCenter() {
       return;
     }
 
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+
     const recognition = new SpeechRec();
     recognition.lang = "en-IN";
     recognition.continuous = false;
-    recognition.interimResults = false;
+    recognition.interimResults = true;
     recognition.maxAlternatives = 1;
+    voiceTranscriptRef.current = "";
 
     recognition.onstart = () => {
       setIsListening(true);
       setVoiceError("");
     };
     recognition.onresult = (event: any) => {
-      const transcript = event?.results?.[0]?.[0]?.transcript?.trim() || "";
-      if (transcript) {
-        setAskInput(transcript);
-        void submitQuestion(transcript);
+      let full = "";
+      for (let i = 0; i < event.results.length; i++) {
+        full += event.results[i][0].transcript;
       }
+      full = full.trim();
+      voiceTranscriptRef.current = full;
+      setAskInput(full);
     };
     recognition.onerror = (event: any) => {
       const code = event?.error || "unknown";
+      voiceTranscriptRef.current = "";
       setVoiceError(
         code === "not-allowed"
           ? "Microphone permission denied. Allow mic access in browser settings."
@@ -359,6 +374,11 @@ export default function MatchCenter() {
     };
     recognition.onend = () => {
       setIsListening(false);
+      const finalQ = voiceTranscriptRef.current.trim();
+      voiceTranscriptRef.current = "";
+      if (finalQ) {
+        void submitQuestion(finalQ);
+      }
     };
 
     recognitionRef.current = recognition;
