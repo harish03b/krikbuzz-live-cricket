@@ -5,9 +5,11 @@ import { authRoutes } from "./routes/auth.js";
 import { matchRoutes } from "./routes/matches.js";
 import { predictionRoutes } from "./routes/predictions.js";
 import { chatRoutes } from "./routes/chat.js";
+import { aiRoutes } from "./routes/ai.js";
 import { attachWebSocketHub } from "./ws/hub.js";
 import { startDemoSimulator } from "./services/simulator.js";
 import { registerPredictionScoringHook } from "./services/predictions.js";
+import { registerAiCommentaryHook } from "./services/ai.js";
 
 const app = Fastify({ logger: true });
 
@@ -21,8 +23,10 @@ await app.register(authRoutes);
 await app.register(matchRoutes);
 await app.register(predictionRoutes);
 await app.register(chatRoutes);
+await app.register(aiRoutes);
 
 registerPredictionScoringHook();
+registerAiCommentaryHook();
 
 const PORT = Number(process.env.PORT || 4000);
 
