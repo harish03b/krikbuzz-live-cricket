@@ -6,6 +6,7 @@ import { matchRoutes } from "./routes/matches.js";
 import { predictionRoutes } from "./routes/predictions.js";
 import { chatRoutes } from "./routes/chat.js";
 import { aiRoutes } from "./routes/ai.js";
+import { adminRoutes } from "./routes/admin.js";
 import { attachWebSocketHub } from "./ws/hub.js";
 import { startDemoSimulator } from "./services/simulator.js";
 import { registerPredictionScoringHook } from "./services/predictions.js";
@@ -24,6 +25,7 @@ await app.register(matchRoutes);
 await app.register(predictionRoutes);
 await app.register(chatRoutes);
 await app.register(aiRoutes);
+await app.register(adminRoutes);
 
 registerPredictionScoringHook();
 registerAiCommentaryHook();
@@ -34,7 +36,7 @@ async function start() {
   await initDb();
   attachWebSocketHub(app.server);
   await app.listen({ port: PORT, host: "0.0.0.0" });
-  console.log(`🏏 Krikbuzz API + WS Hub listening on port ${PORT}`);
+  console.log(`Krikbuzz API + WS Hub listening on port ${PORT}`);
   startDemoSimulator(3000);
 }
 
