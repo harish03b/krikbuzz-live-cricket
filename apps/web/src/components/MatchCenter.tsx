@@ -57,6 +57,24 @@ export default function MatchCenter() {
   const [askInput, setAskInput] = useState("");
   const [askLoading, setAskLoading] = useState(false);
   const [askHistory, setAskHistory] = useState<{ q: string; a: string; grounded: boolean }[]>([]);
+  const [isListening, setIsListening] = useState(false);
+  const [voiceSupported, setVoiceSupported] = useState(false);
+  const [speakReplies, setSpeakReplies] = useState(true);
+  const [voiceError, setVoiceError] = useState("");
+  const recognitionRef = useRef<any>(null);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const w = window as any;
+      setVoiceSupported(Boolean(w.SpeechRecognition || w.webkitSpeechRecognition));
+    }
+    return () => {
+      recognitionRef.current?.abort?.();
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
 
   const lastSeqRef = useRef<number>(0);
 
@@ -270,20 +288,81 @@ export default function MatchCenter() {
     setChatInput("");
   }
 
-  async function askMatch(e: FormEvent) {
-    e.preventDefault();
-    const q = askInput.trim();
+  async function submitQuestion(rawQuestion: string) {
+    const q = rawQuestion.trim();
     if (!q || askLoading) return;
     setAskLoading(true);
     setAskInput("");
+    setVoiceError("");
     const res = await apiFetch(`/api/matches/${matchId}/ask`, {
       method: "POST",
       body: JSON.stringify({ question: q }),
     });
     setAskLoading(false);
     if (res.ok) {
-      setAskHistory((prev) => [{ q, a: res.data.answer, grounded: res.data.grounded }, ...prev]);
+      const answer = res.data.answer;
+      setAskHistory((prev) => [{ q, a: answer, grounded: res.data.grounded }, ...prev]);
+      if (speakReplies && typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(answer);
+        utter.lang = "en-IN";
+        window.speechSynthesis.speak(utter);
+      }
     }
+  }
+
+  async function askMatch(e: FormEvent) {
+    e.preventDefault();
+    await submitQuestion(askInput);
+  }
+
+  function toggleVoiceAsk() {
+    if (typeof window === "undefined") return;
+    if (isListening) {
+      recognitionRef.current?.stop?.();
+      return;
+    }
+    const w = window as any;
+    const SpeechRec = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      setVoiceError("Voice input is not supported in this browser.");
+      return;
+    }
+
+    const recognition = new SpeechRec();
+    recognition.lang = "en-IN";
+    recognition.continuous = false;
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
+
+    recognition.onstart = () => {
+      setIsListening(true);
+      setVoiceError("");
+    };
+    recognition.onresult = (event: any) => {
+      const transcript = event?.results?.[0]?.[0]?.transcript?.trim() || "";
+      if (transcript) {
+        setAskInput(transcript);
+        void submitQuestion(transcript);
+      }
+    };
+    recognition.onerror = (event: any) => {
+      const code = event?.error || "unknown";
+      setVoiceError(
+        code === "not-allowed"
+          ? "Microphone permission denied. Allow mic access in browser settings."
+          : code === "no-speech"
+          ? "No speech detected. Tap Mic and try again."
+          : `Voice input error: ${code}`
+      );
+      setIsListening(false);
+    };
+    recognition.onend = () => {
+      setIsListening(false);
+    };
+
+    recognitionRef.current = recognition;
+    recognition.start();
   }
 
   const cur = scorecard?.current;
@@ -450,14 +529,43 @@ export default function MatchCenter() {
           )}
 
           <section className="rounded-2xl bg-[#0f1626] border border-slate-800 p-4">
-            <h2 className="text-sm font-bold text-white mb-2">Ask the Match (Grounded AI)</h2>
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <h2 className="text-sm font-bold text-white">Ask the Match (Grounded AI)</h2>
+              <button
+                type="button"
+                onClick={() => setSpeakReplies((v) => !v)}
+                aria-pressed={speakReplies}
+                className={`text-[11px] px-2.5 py-1 rounded-lg border cursor-pointer ${
+                  speakReplies
+                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                    : "border-slate-700 bg-slate-900 text-slate-400"
+                }`}
+              >
+                {speakReplies ? "Voice Reply: ON" : "Voice Reply: OFF"}
+              </button>
+            </div>
             <form onSubmit={askMatch} className="flex gap-2">
               <input
                 value={askInput}
                 onChange={(e) => setAskInput(e.target.value)}
-                placeholder="Ask about current score, top batters, bowlers, or recent overs..."
+                placeholder={isListening ? "Listening... speak your match question" : "Ask about current score, top batters, bowlers, or recent overs..."}
                 className="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
               />
+              {voiceSupported && (
+                <button
+                  type="button"
+                  onClick={toggleVoiceAsk}
+                  disabled={askLoading}
+                  aria-label={isListening ? "Stop voice input" : "Ask by voice"}
+                  className={`px-3 py-2 rounded-xl font-semibold text-sm cursor-pointer disabled:opacity-50 ${
+                    isListening
+                      ? "bg-rose-500 hover:bg-rose-400 text-white animate-pulse"
+                      : "bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700"
+                  }`}
+                >
+                  {isListening ? "Stop" : "Mic"}
+                </button>
+              )}
               <button
                 type="submit"
                 disabled={askLoading}
@@ -466,6 +574,11 @@ export default function MatchCenter() {
                 {askLoading ? "..." : "Ask"}
               </button>
             </form>
+            {voiceError && (
+              <p role="alert" className="mt-2 text-xs text-amber-400">
+                {voiceError}
+              </p>
+            )}
             {askHistory.length > 0 && (
               <div className="mt-3 space-y-2 max-h-48 overflow-y-auto">
                 {askHistory.map((item, idx) => (
