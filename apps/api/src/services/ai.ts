@@ -3,7 +3,7 @@ import { publishMatchEvent } from "./redis.js";
 import { BallRecord, computeScorecard } from "./scorecard.js";
 import { onBallSimulated } from "./simulator.js";
 
-const GEMINI_MODEL = "gemini-2.5-flash-lite";
+const GEMINI_MODEL = "gemini-3.5-flash-lite";
 
 async function ensureAiTables() {
   await pool.query(`
