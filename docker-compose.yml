@@ -2,11 +2,18 @@ services:
   app:
     image: mcr.microsoft.com/devcontainers/typescript-node:24-bookworm
     volumes:
-    - .:/workspaces/krikbuzz-live-cricket:cached
+      - .:/workspaces/krikbuzz-live-cricket:cached
     working_dir: /workspaces/krikbuzz-live-cricket
     command: sleep infinity
     env_file:
-      - .env
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql://krikbuzz:krikbuzz_dev_password@postgres:5432/krikbuzz
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: change-me-to-a-long-random-secret-in-prod
+      PORT: "4000"
+      LLM_PROVIDER: gemini
     depends_on:
       postgres:
         condition: service_healthy
